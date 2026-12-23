@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: tbp-vital-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tbp_vital
+      POSTGRES_USER: tbp_user
+      POSTGRES_PASSWORD: tbp_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - tbp_vital_data:/var/lib/postgresql/data
+
+volumes:
+  tbp_vital_data:
