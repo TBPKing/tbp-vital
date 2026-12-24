@@ -4,10 +4,9 @@ package com.tbpvital.food;
 import com.tbpvital.food.dto.CreateFoodRequest;
 import com.tbpvital.food.dto.UpdateFoodRequest;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/foods")
@@ -20,10 +19,17 @@ public class FoodController {
     }
 
     @GetMapping
-    public List<Food> getAllFoods() {
-        return foodService.getAllFoods();
+    public Page<Food> getFoods(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String search
+    ) {
+        return foodService.getFoods(page, size, search);
     }
-
+@GetMapping("/barcode/{barcode}")
+public Food getFoodByBarcode(@PathVariable String barcode) {
+    return foodService.getFoodByBarcode(barcode);
+}
     @GetMapping("/{id}")
     public Food getFoodById(@PathVariable Long id) {
         return foodService.getFoodById(id);

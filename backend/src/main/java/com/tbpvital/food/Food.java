@@ -1,3 +1,4 @@
+
 package com.tbpvital.food;
 
 import jakarta.persistence.*;
@@ -11,7 +12,7 @@ public class Food {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true, length = 150)
+    @Column(nullable = false, length = 150)
     private String name;
 
     @Column(nullable = false, precision = 8, scale = 2)
@@ -25,6 +26,15 @@ public class Food {
 
     @Column(nullable = false, precision = 8, scale = 2)
     private BigDecimal fat;
+
+    @Column(nullable = false, length = 30)
+    private String source = "MANUAL";
+
+    @Column(name = "external_id", length = 100)
+    private String externalId;
+
+    @Column(length = 50)
+    private String barcode;
 
     protected Food() {
     }
@@ -41,6 +51,7 @@ public class Food {
         this.protein = protein;
         this.carbohydrates = carbohydrates;
         this.fat = fat;
+        this.source = "MANUAL";
     }
 
     public Long getId() {
@@ -66,17 +77,30 @@ public class Food {
     public BigDecimal getFat() {
         return fat;
     }
+
+    public String getSource() {
+        return source;
+    }
+
+    public String getExternalId() {
+        return externalId;
+    }
+
+    public String getBarcode() {
+        return barcode;
+    }
+
     public void update(
-        String name,
-        BigDecimal calories,
-        BigDecimal protein,
-        BigDecimal carbohydrates,
-        BigDecimal fat
-) {
-    this.name = name;
-    this.calories = calories;
-    this.protein = protein;
-    this.carbohydrates = carbohydrates;
-    this.fat = fat;
- }
+            String name,
+            BigDecimal calories,
+            BigDecimal protein,
+            BigDecimal carbohydrates,
+            BigDecimal fat
+    ) {
+        this.name = name;
+        this.calories = calories;
+        this.protein = protein;
+        this.carbohydrates = carbohydrates;
+        this.fat = fat;
+    }
 }
