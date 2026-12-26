@@ -78,6 +78,10 @@ public class UserProfile {
         this.fitnessGoal = fitnessGoal;
     }
 
+    public void updateWeight(BigDecimal weightKg) {
+        this.weightKg = weightKg;
+    }
+
     public Long getId() {
         return id;
     }

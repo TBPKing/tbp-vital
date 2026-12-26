@@ -4,23 +4,30 @@ import com.tbpvital.profile.dto.ProfileResponse;
 import com.tbpvital.profile.dto.SaveProfileRequest;
 import com.tbpvital.user.UserAccount;
 import com.tbpvital.user.UserRepository;
+import com.tbpvital.weight.WeightEntry;
+import com.tbpvital.weight.WeightRepository;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
+@Transactional
 public class UserProfileService {
 
     private final UserProfileRepository profileRepository;
     private final UserRepository userRepository;
+    private final WeightRepository weightRepository;
 
     public UserProfileService(
             UserProfileRepository profileRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            WeightRepository weightRepository
     ) {
         this.profileRepository = profileRepository;
         this.userRepository = userRepository;
+        this.weightRepository = weightRepository;
     }
 
     public ProfileResponse getProfile(Long userId) {
@@ -45,6 +52,14 @@ public class UserProfileService {
                         "Utilizatorul nu a fost gasit"
                 ));
 
+        WeightEntry latestEntry = weightRepository
+                .findFirstByUser_IdOrderByMeasurementDateDescIdDesc(userId)
+                .orElse(null);
+
+        var currentWeight = latestEntry != null
+                ? latestEntry.getWeightKg()
+                : request.weightKg();
+
         UserProfile profile = profileRepository
                 .findByUser_Id(userId)
                 .orElse(null);
@@ -55,7 +70,7 @@ public class UserProfileService {
                     request.birthDate(),
                     request.sex(),
                     request.heightCm(),
-                    request.weightKg(),
+                    currentWeight,
                     request.activityLevel(),
                     request.fitnessGoal()
             );
@@ -64,7 +79,7 @@ public class UserProfileService {
                     request.birthDate(),
                     request.sex(),
                     request.heightCm(),
-                    request.weightKg(),
+                    currentWeight,
                     request.activityLevel(),
                     request.fitnessGoal()
             );
