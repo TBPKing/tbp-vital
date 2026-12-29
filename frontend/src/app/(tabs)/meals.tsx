@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -10,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 
 import { apiRequest } from '@/api/client';
 import { useAuth } from '@/contexts/AuthContext';
@@ -70,6 +72,26 @@ type NutritionSummary = {
   targetCalories: number;
 };
 
+type SavedMeal = {
+  id: number;
+  name: string;
+  mealType: MealType;
+  createdAt: string;
+  items: {
+    foodId: number;
+    foodName: string;
+    quantityGrams: number;
+    calories: number;
+    protein: number;
+    carbohydrates: number;
+    fat: number;
+  }[];
+  totalCalories: number;
+  totalProtein: number;
+  totalCarbohydrates: number;
+  totalFat: number;
+};
+
 const MEAL_TYPES: {
   type: MealType;
   name: string;
@@ -90,6 +112,35 @@ function getTodayDate() {
   return `${year}-${month}-${day}`;
 }
 
+function addDays(date: string, days: number) {
+  const [year, month, day] = date.split('-').map(Number);
+  const result = new Date(year, month - 1, day);
+
+  result.setDate(result.getDate() + days);
+
+  const nextYear = result.getFullYear();
+  const nextMonth = String(result.getMonth() + 1).padStart(2, '0');
+  const nextDay = String(result.getDate()).padStart(2, '0');
+
+  return `${nextYear}-${nextMonth}-${nextDay}`;
+}
+
+function formatSelectedDate(date: string) {
+  const today = getTodayDate();
+
+  if (date === today) {
+    return 'Astăzi';
+  }
+
+  if (date === addDays(today, -1)) {
+    return 'Ieri';
+  }
+
+  const [year, month, day] = date.split('-');
+
+  return `${day}.${month}.${year}`;
+}
+
 function formatNumber(value: number) {
   return Math.round(value).toLocaleString('ro-RO');
 }
@@ -104,6 +155,8 @@ export default function MealsScreen() {
 
   const [meals, setMeals] = useState<Meal[]>([]);
   const [targetCalories, setTargetCalories] = useState(0);
+
+  const [selectedDate, setSelectedDate] = useState(getTodayDate());
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -120,7 +173,73 @@ export default function MealsScreen() {
   const [quantityGrams, setQuantityGrams] = useState('100');
   const [formError, setFormError] = useState('');
 
-  const [reloadKey, setReloadKey] = useState(0);
+  const reloadRef = useRef(0);
+
+  const [favorites, setFavorites] = useState<Food[]>([]);
+  const [savedMeals, setSavedMeals] = useState<SavedMeal[]>([]);
+  const [showFavorites, setShowFavorites] = useState(false);
+  const [favoriteBusyId, setFavoriteBusyId] = useState<number | null>(null);
+
+  const [savedMealsVisible, setSavedMealsVisible] = useState(false);
+  const [saveMealVisible, setSaveMealVisible] = useState(false);
+  const [mealToSave, setMealToSave] = useState<Meal | null>(null);
+  const [savedMealName, setSavedMealName] = useState('');
+  const [savedMealError, setSavedMealError] = useState('');
+  const [isSavingSavedMeal, setIsSavingSavedMeal] = useState(false);
+  const [savedMealBusyId, setSavedMealBusyId] = useState<number | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!accessToken) {
+        return;
+      }
+
+      let isActive = true;
+
+      async function loadMeals() {
+        try {
+          const [mealsResponse, summaryResponse] = await Promise.all([
+            apiRequest<Meal[]>(
+              `/api/meals?date=${selectedDate}`,
+              { token: accessToken }
+            ),
+            apiRequest<NutritionSummary>(
+              `/api/nutrition/summary?date=${selectedDate}`,
+              { token: accessToken }
+            ),
+          ]);
+
+          if (!isActive) {
+            return;
+          }
+
+          setMeals(mealsResponse);
+          setTargetCalories(summaryResponse.targetCalories);
+          setError(null);
+        } catch (err) {
+          if (!isActive) {
+            return;
+          }
+
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Nu am putut încărca mesele.'
+          );
+        } finally {
+          if (isActive) {
+            setIsLoading(false);
+          }
+        }
+      }
+
+      void loadMeals();
+
+      return () => {
+        isActive = false;
+      };
+    }, [accessToken, selectedDate])
+  );
 
   useEffect(() => {
     if (!accessToken) {
@@ -129,51 +248,34 @@ export default function MealsScreen() {
 
     let isActive = true;
 
-    async function loadMeals() {
+    async function loadPersonalLists() {
       try {
-        const date = getTodayDate();
-
-        const [mealsResponse, summaryResponse] = await Promise.all([
-          apiRequest<Meal[]>(
-            `/api/meals?date=${date}`,
-            { token: accessToken }
-          ),
-          apiRequest<NutritionSummary>(
-            `/api/nutrition/summary?date=${date}`,
-            { token: accessToken }
-          ),
+        const [favoriteResponse, savedMealResponse] = await Promise.all([
+          apiRequest<Food[]>('/api/favorites', { token: accessToken }),
+          apiRequest<SavedMeal[]>('/api/saved-meals', { token: accessToken }),
         ]);
 
-        if (!isActive) {
-          return;
-        }
-
-        setMeals(mealsResponse);
-        setTargetCalories(summaryResponse.targetCalories);
-        setError(null);
-      } catch (err) {
-        if (!isActive) {
-          return;
-        }
-
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Nu am putut încărca mesele.'
-        );
-      } finally {
         if (isActive) {
-          setIsLoading(false);
+          setFavorites(favoriteResponse);
+          setSavedMeals(savedMealResponse);
+        }
+      } catch (err) {
+        if (isActive) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Nu am putut încărca favoritele și mesele salvate.'
+          );
         }
       }
     }
 
-    void loadMeals();
+    void loadPersonalLists();
 
     return () => {
       isActive = false;
     };
-  }, [accessToken, reloadKey]);
+  }, [accessToken]);
 
   const consumedCalories = meals.reduce(
     (total, meal) => total + meal.totalCalories,
@@ -187,6 +289,18 @@ export default function MealsScreen() {
       ? Math.min((consumedCalories / targetCalories) * 100, 100)
       : 0;
 
+  function changeDate(days: number) {
+    const nextDate = addDays(selectedDate, days);
+
+    if (nextDate > getTodayDate()) {
+      return;
+    }
+
+    setIsLoading(true);
+    setError(null);
+    setSelectedDate(nextDate);
+  }
+
   async function searchFoods() {
     const search = foodSearch.trim();
 
@@ -196,6 +310,7 @@ export default function MealsScreen() {
     }
 
     setIsSearching(true);
+    setShowFavorites(false);
     setFormError('');
     setSelectedFood(null);
     setFoods([]);
@@ -221,6 +336,7 @@ export default function MealsScreen() {
     setSelectedMeal(mealType);
     setFoodSearch('');
     setFoods([]);
+    setShowFavorites(false);
     setSelectedFood(null);
     setQuantityGrams('100');
     setFormError('');
@@ -236,6 +352,173 @@ export default function MealsScreen() {
     setFormError('');
     setSelectedFood(null);
     setFoods([]);
+  }
+
+  async function toggleFavorite(food: Food) {
+    if (!accessToken || favoriteBusyId !== null) {
+      return;
+    }
+
+    setFavoriteBusyId(food.id);
+
+    const isFavorite = favorites.some((item) => item.id === food.id);
+
+    try {
+      if (isFavorite) {
+        await apiRequest<null>(`/api/favorites/${food.id}`, {
+          method: 'DELETE',
+          token: accessToken,
+        });
+
+        setFavorites((current) =>
+          current.filter((item) => item.id !== food.id)
+        );
+      } else {
+        const addedFood = await apiRequest<Food>(
+          `/api/favorites/${food.id}`,
+          {
+            method: 'POST',
+            token: accessToken,
+          }
+        );
+
+        setFavorites((current) =>
+          current.some((item) => item.id === addedFood.id)
+            ? current
+            : [addedFood, ...current]
+        );
+      }
+
+      if (showFavorites && isFavorite) {
+        setFoods((current) =>
+          current.filter((item) => item.id !== food.id)
+        );
+      }
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Nu am putut actualiza favoritele.'
+      );
+    } finally {
+      setFavoriteBusyId(null);
+    }
+  }
+
+  function openSaveMeal(meal: Meal) {
+    setMealToSave(meal);
+    setSavedMealName('');
+    setSavedMealError('');
+    setSaveMealVisible(true);
+  }
+
+  async function saveMeal() {
+    if (!accessToken || !mealToSave) {
+      return;
+    }
+
+    const name = savedMealName.trim();
+
+    if (!name) {
+      setSavedMealError('Introdu un nume pentru masa salvată.');
+      return;
+    }
+
+    if (name.length > 100) {
+      setSavedMealError('Numele poate avea maximum 100 de caractere.');
+      return;
+    }
+
+    setIsSavingSavedMeal(true);
+    setSavedMealError('');
+
+    try {
+      const created = await apiRequest<SavedMeal>('/api/saved-meals', {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({
+          name,
+          mealType: mealToSave.mealType,
+          items: mealToSave.items.map((item) => ({
+            foodId: item.foodId,
+            quantityGrams: item.quantityGrams,
+          })),
+        }),
+      });
+
+      setSavedMeals((current) => [created, ...current]);
+      setSaveMealVisible(false);
+      setMealToSave(null);
+      setSavedMealName('');
+    } catch (err) {
+      setSavedMealError(
+        err instanceof Error
+          ? err.message
+          : 'Nu am putut salva masa.'
+      );
+    } finally {
+      setIsSavingSavedMeal(false);
+    }
+  }
+
+  async function addSavedMealToDiary(savedMeal: SavedMeal) {
+    if (!accessToken || savedMealBusyId !== null) {
+      return;
+    }
+
+    setSavedMealBusyId(savedMeal.id);
+
+    try {
+      const createdMeal = await apiRequest<Meal>(
+        `/api/saved-meals/${savedMeal.id}/add-to-diary`,
+        {
+          method: 'POST',
+          token: accessToken,
+          body: JSON.stringify({
+            mealDate: selectedDate,
+            note: null,
+          }),
+        }
+      );
+
+      setMeals((current) => [...current, createdMeal]);
+      setSavedMealsVisible(false);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Nu am putut adăuga masa în jurnal.'
+      );
+    } finally {
+      setSavedMealBusyId(null);
+    }
+  }
+
+  async function deleteSavedMeal(savedMeal: SavedMeal) {
+    if (!accessToken || savedMealBusyId !== null) {
+      return;
+    }
+
+    setSavedMealBusyId(savedMeal.id);
+
+    try {
+      await apiRequest<null>(`/api/saved-meals/${savedMeal.id}`, {
+        method: 'DELETE',
+        token: accessToken,
+      });
+
+      setSavedMeals((current) =>
+        current.filter((item) => item.id !== savedMeal.id)
+      );
+    } catch (err) {
+      setSavedMealError(
+        err instanceof Error
+          ? err.message
+          : 'Nu am putut șterge masa salvată.'
+      );
+    } finally {
+      setSavedMealBusyId(null);
+    }
   }
 
   async function addFood() {
@@ -260,8 +543,6 @@ export default function MealsScreen() {
     setFormError('');
 
     try {
-      const date = getTodayDate();
-
       let meal = meals.find(
         (currentMeal) => currentMeal.mealType === selectedMeal
       );
@@ -272,7 +553,7 @@ export default function MealsScreen() {
           token: accessToken,
           body: JSON.stringify({
             mealType: selectedMeal,
-            mealDate: date,
+            mealDate: selectedDate,
             note: null,
           }),
         });
@@ -377,7 +658,7 @@ export default function MealsScreen() {
         })
       );
 
-      setReloadKey((current) => current + 1);
+      reloadRef.current += 1;
     } catch (err) {
       setError(
         err instanceof Error
@@ -407,7 +688,7 @@ export default function MealsScreen() {
           onPress={() => {
             setError(null);
             setIsLoading(true);
-            setReloadKey((current) => current + 1);
+            reloadRef.current += 1;
           }}
         >
           <Text style={styles.retryButtonText}>Încearcă din nou</Text>
@@ -431,8 +712,46 @@ export default function MealsScreen() {
               </Text>
             </View>
 
-            <View style={styles.dateBadge}>
-              <Text style={styles.dateText}>Astăzi</Text>
+            <View style={styles.dateNavigation}>
+              <Pressable
+                style={styles.dateNavButton}
+                onPress={() => changeDate(-1)}
+                accessibilityRole="button"
+                accessibilityLabel="Ziua precedentă"
+              >
+                <Text style={styles.dateNavArrow}>‹</Text>
+              </Pressable>
+
+              <View style={styles.dateBadge}>
+                <Text style={styles.dateText}>
+                  {formatSelectedDate(selectedDate)}
+                </Text>
+              </View>
+
+              <Pressable
+                style={[
+                  styles.dateNavButton,
+                  selectedDate === getTodayDate() &&
+                    styles.dateNavButtonDisabled,
+                ]}
+                onPress={() => changeDate(1)}
+                disabled={selectedDate === getTodayDate()}
+                accessibilityRole="button"
+                accessibilityLabel="Ziua următoare"
+                accessibilityState={{
+                  disabled: selectedDate === getTodayDate(),
+                }}
+              >
+                <Text
+                  style={[
+                    styles.dateNavArrow,
+                    selectedDate === getTodayDate() &&
+                      styles.dateNavArrowDisabled,
+                  ]}
+                >
+                  ›
+                </Text>
+              </Pressable>
             </View>
           </View>
 
@@ -478,7 +797,18 @@ export default function MealsScreen() {
           </View>
 
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Jurnal alimentar</Text>
+            <View style={styles.sectionHeading}>
+              <Text style={styles.sectionTitle}>Jurnal alimentar</Text>
+
+              <Pressable
+                style={styles.savedMealsButton}
+                onPress={() => setSavedMealsVisible(true)}
+              >
+                <Text style={styles.savedMealsButtonText}>
+                  Mese salvate ({savedMeals.length})
+                </Text>
+              </Pressable>
+            </View>
 
             {MEAL_TYPES.map((mealType) => {
               const meal = meals.find(
@@ -552,6 +882,17 @@ export default function MealsScreen() {
                       + Adaugă aliment
                     </Text>
                   </Pressable>
+
+                  {items.length > 0 && (
+                    <Pressable
+                      style={styles.saveExistingMealButton}
+                      onPress={() => openSaveMeal(meal!)}
+                    >
+                      <Text style={styles.saveExistingMealButtonText}>
+                        ♡ Salvează această masă
+                      </Text>
+                    </Pressable>
+                  )}
                 </View>
               );
             })}
@@ -607,7 +948,35 @@ export default function MealsScreen() {
                 ))}
               </View>
 
-              <Text style={styles.inputLabel}>Caută un aliment</Text>
+              <View style={styles.foodSearchHeading}>
+                <Text style={styles.inputLabel}>Caută un aliment</Text>
+
+                <Pressable
+                  style={[
+                    styles.favoritesToggle,
+                    showFavorites && styles.favoritesToggleActive,
+                  ]}
+                  onPress={() => {
+                    const nextShowFavorites = !showFavorites;
+                    setShowFavorites(nextShowFavorites);
+                    setSelectedFood(null);
+                    setFormError('');
+                    setFoods(nextShowFavorites ? favorites : []);
+                    if (nextShowFavorites) {
+                      setFoodSearch('');
+                    }
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.favoritesToggleText,
+                      showFavorites && styles.favoritesToggleTextActive,
+                    ]}
+                  >
+                    ★ Favorite ({favorites.length})
+                  </Text>
+                </Pressable>
+              </View>
 
               <View style={styles.searchRow}>
                 <TextInput
@@ -638,6 +1007,12 @@ export default function MealsScreen() {
                 </Pressable>
               </View>
 
+              {showFavorites && favorites.length === 0 && (
+                <Text style={styles.noResults}>
+                  Nu ai încă alimente favorite. Apasă steaua de lângă un aliment pentru a-l salva.
+                </Text>
+              )}
+
               {foods.length > 0 && (
                 <View style={styles.foodResults}>
                   {foods.map((food) => (
@@ -662,6 +1037,24 @@ export default function MealsScreen() {
                         </Text>
                       </View>
 
+                      <Pressable
+                        style={styles.favoriteStarButton}
+                        onPress={() => void toggleFavorite(food)}
+                        disabled={favoriteBusyId === food.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          favorites.some((item) => item.id === food.id)
+                            ? `Elimină ${food.name} din favorite`
+                            : `Adaugă ${food.name} la favorite`
+                        }
+                      >
+                        <Text style={styles.favoriteStar}>
+                          {favorites.some((item) => item.id === food.id)
+                            ? '★'
+                            : '☆'}
+                        </Text>
+                      </Pressable>
+
                       {selectedFood?.id === food.id && (
                         <Text style={styles.selectedCheck}>✓</Text>
                       )}
@@ -670,7 +1063,8 @@ export default function MealsScreen() {
                 </View>
               )}
 
-              {!isSearching &&
+              {!showFavorites &&
+                !isSearching &&
                 foodSearch.trim().length >= 2 &&
                 foods.length === 0 &&
                 !formError && (
@@ -745,6 +1139,162 @@ export default function MealsScreen() {
           </View>
         </View>
       </Modal>
+
+      <Modal
+        visible={saveMealVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isSavingSavedMeal) {
+            setSaveMealVisible(false);
+          }
+        }}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Salvează masa</Text>
+
+            <Text style={styles.inputLabel}>Numele mesei</Text>
+
+            <TextInput
+              style={styles.input}
+              placeholder="Ex: Mic dejun proteic"
+              placeholderTextColor={COLORS.secondary}
+              value={savedMealName}
+              onChangeText={setSavedMealName}
+              maxLength={100}
+            />
+
+            {mealToSave && (
+              <Text style={styles.savedMealDescription}>
+                {mealToSave.items.length} alimente · {formatNumber(mealToSave.totalCalories)} kcal
+              </Text>
+            )}
+
+            {savedMealError ? (
+              <Text style={styles.errorText}>{savedMealError}</Text>
+            ) : null}
+
+            <Pressable
+              style={[
+                styles.saveButton,
+                isSavingSavedMeal && styles.disabledButton,
+              ]}
+              onPress={() => void saveMeal()}
+              disabled={isSavingSavedMeal}
+            >
+              {isSavingSavedMeal ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.saveButtonText}>Salvează</Text>
+              )}
+            </Pressable>
+
+            <Pressable
+              style={styles.cancelButton}
+              onPress={() => {
+                if (!isSavingSavedMeal) {
+                  setSaveMealVisible(false);
+                }
+              }}
+              disabled={isSavingSavedMeal}
+            >
+              <Text style={styles.cancelButtonText}>Anulează</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={savedMealsVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSavedMealsVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Mese salvate</Text>
+
+            <ScrollView
+              style={styles.savedMealsList}
+              showsVerticalScrollIndicator={false}
+            >
+              {savedMeals.length === 0 ? (
+                <Text style={styles.noResults}>
+                  Nu ai încă mese salvate. Poți salva o masă din jurnal după ce adaugi alimente.
+                </Text>
+              ) : (
+                savedMeals.map((savedMeal) => {
+                  const mealLabel =
+                    MEAL_TYPES.find(
+                      (item) => item.type === savedMeal.mealType
+                    )?.name ?? savedMeal.mealType;
+
+                  return (
+                    <View key={savedMeal.id} style={styles.savedMealCard}>
+                      <Text style={styles.savedMealName}>
+                        {savedMeal.name}
+                      </Text>
+
+                      <Text style={styles.savedMealDetails}>
+                        {mealLabel} · {savedMeal.items.length} alimente
+                      </Text>
+
+                      <Text style={styles.savedMealCalories}>
+                        {formatNumber(savedMeal.totalCalories)} kcal
+                      </Text>
+
+                      <Text style={styles.savedMealMacros}>
+                        P: {formatMacro(savedMeal.totalProtein)} g · C: {formatMacro(savedMeal.totalCarbohydrates)} g · G: {formatMacro(savedMeal.totalFat)} g
+                      </Text>
+
+                      <View style={styles.savedMealActions}>
+                        <Pressable
+                          style={styles.useSavedMealButton}
+                          onPress={() => void addSavedMealToDiary(savedMeal)}
+                          disabled={savedMealBusyId !== null}
+                        >
+                          {savedMealBusyId === savedMeal.id ? (
+                            <ActivityIndicator color="#FFFFFF" />
+                          ) : (
+                            <Text style={styles.useSavedMealButtonText}>
+                              Adaugă în jurnal
+                            </Text>
+                          )}
+                        </Pressable>
+
+                        <Pressable
+                          style={styles.deleteSavedMealButton}
+                          onPress={() => void deleteSavedMeal(savedMeal)}
+                          disabled={savedMealBusyId !== null}
+                        >
+                          <Text style={styles.deleteSavedMealButtonText}>
+                            Șterge
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </ScrollView>
+
+            {savedMealError ? (
+              <Text style={styles.errorText}>{savedMealError}</Text>
+            ) : null}
+
+            <Pressable
+              style={styles.cancelButton}
+              onPress={() => {
+                setSavedMealsVisible(false);
+                setSavedMealError('');
+              }}
+            >
+              <Text style={styles.cancelButtonText}>Închide</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -815,9 +1365,34 @@ const styles = StyleSheet.create({
     color: COLORS.secondary,
     marginTop: 4,
   },
+  dateNavigation: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  dateNavButton: {
+    width: 32,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#DDF3E8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateNavButtonDisabled: {
+    backgroundColor: '#EEF1EF',
+  },
+  dateNavArrow: {
+    color: COLORS.primary,
+    fontSize: 27,
+    lineHeight: 30,
+    fontWeight: '600',
+  },
+  dateNavArrowDisabled: {
+    color: '#B8C0BB',
+  },
   dateBadge: {
     backgroundColor: '#DDF3E8',
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 20,
   },
@@ -889,6 +1464,24 @@ const styles = StyleSheet.create({
   },
   section: {
     gap: 14,
+  },
+  sectionHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  savedMealsButton: {
+    backgroundColor: '#DDF3E8',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  savedMealsButtonText: {
+    color: COLORS.primary,
+    fontSize: 12,
+    fontWeight: '700',
   },
   sectionTitle: {
     fontSize: 19,
@@ -984,6 +1577,15 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
+  saveExistingMealButton: {
+    alignItems: 'center',
+    paddingTop: 2,
+  },
+  saveExistingMealButtonText: {
+    color: COLORS.secondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
   notice: {
     backgroundColor: '#EAF5EF',
     padding: 14,
@@ -1031,6 +1633,32 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontSize: 15,
     color: COLORS.text,
+  },
+  foodSearchHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  favoritesToggle: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  favoritesToggleActive: {
+    backgroundColor: '#DDF3E8',
+    borderColor: COLORS.primary,
+  },
+  favoritesToggleText: {
+    color: COLORS.secondary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  favoritesToggleTextActive: {
+    color: COLORS.primary,
   },
   searchRow: {
     flexDirection: 'row',
@@ -1097,6 +1725,15 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
     fontSize: 20,
     fontWeight: '800',
+  },
+  favoriteStarButton: {
+    paddingHorizontal: 5,
+    paddingVertical: 4,
+  },
+  favoriteStar: {
+    color: '#D99A20',
+    fontSize: 23,
+    fontWeight: '700',
   },
   noResults: {
     fontSize: 12,
@@ -1175,5 +1812,70 @@ const styles = StyleSheet.create({
     color: COLORS.secondary,
     fontSize: 14,
     fontWeight: '600',
+  },
+  savedMealsList: {
+    maxHeight: 420,
+  },
+  savedMealCard: {
+    backgroundColor: COLORS.background,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    padding: 13,
+    marginBottom: 10,
+    gap: 5,
+  },
+  savedMealName: {
+    color: COLORS.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  savedMealDescription: {
+    color: COLORS.secondary,
+    fontSize: 12,
+    marginTop: 8,
+  },
+  savedMealDetails: {
+    color: COLORS.secondary,
+    fontSize: 12,
+  },
+  savedMealCalories: {
+    color: COLORS.primary,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  savedMealMacros: {
+    color: COLORS.secondary,
+    fontSize: 11,
+  },
+  savedMealActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 8,
+  },
+  useSavedMealButton: {
+    flex: 1,
+    minHeight: 40,
+    backgroundColor: COLORS.primary,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  useSavedMealButtonText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  deleteSavedMealButton: {
+    backgroundColor: '#FCECEC',
+    borderRadius: 9,
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+  },
+  deleteSavedMealButtonText: {
+    color: '#C14343',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

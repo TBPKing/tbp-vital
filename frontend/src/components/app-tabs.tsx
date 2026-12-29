@@ -1,3 +1,4 @@
+
 import { NativeTabs } from 'expo-router/native-tabs';
 import { useColorScheme } from 'react-native';
 
@@ -15,20 +16,12 @@ export default function AppTabs() {
     >
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Label>Acasă</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          sf="house.fill"
-          md="home"
-          renderingMode="template"
-        />
+        <NativeTabs.Trigger.Icon sf="house.fill" md="home" renderingMode="template" />
       </NativeTabs.Trigger>
 
       <NativeTabs.Trigger name="meals">
         <NativeTabs.Trigger.Label>Mese</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          sf="fork.knife"
-          md="restaurant"
-          renderingMode="template"
-        />
+        <NativeTabs.Trigger.Icon sf="fork.knife" md="restaurant" renderingMode="template" />
       </NativeTabs.Trigger>
 
       <NativeTabs.Trigger name="progress">
@@ -40,13 +33,18 @@ export default function AppTabs() {
         />
       </NativeTabs.Trigger>
 
-      <NativeTabs.Trigger name="profile">
-        <NativeTabs.Trigger.Label>Profil</NativeTabs.Trigger.Label>
+      <NativeTabs.Trigger name="planning">
+        <NativeTabs.Trigger.Label>Planificare</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
-          sf="person.crop.circle"
-          md="person"
+          sf="calendar"
+          md="calendar_month"
           renderingMode="template"
         />
+      </NativeTabs.Trigger>
+
+      <NativeTabs.Trigger name="profile">
+        <NativeTabs.Trigger.Label>Profil</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="person.crop.circle" md="person" renderingMode="template" />
       </NativeTabs.Trigger>
     </NativeTabs>
   );

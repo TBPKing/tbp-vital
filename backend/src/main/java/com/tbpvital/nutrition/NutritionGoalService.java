@@ -1,3 +1,4 @@
+
 package com.tbpvital.nutrition;
 
 import com.tbpvital.nutrition.dto.NutritionGoalResponse;
@@ -24,15 +25,18 @@ public class NutritionGoalService {
     private static final BigDecimal NINE = new BigDecimal("9");
 
     private final NutritionGoalRepository goalRepository;
+    private final NutritionGoalHistoryRepository historyRepository;
     private final UserProfileRepository profileRepository;
     private final UserRepository userRepository;
 
     public NutritionGoalService(
             NutritionGoalRepository goalRepository,
+            NutritionGoalHistoryRepository historyRepository,
             UserProfileRepository profileRepository,
             UserRepository userRepository
     ) {
         this.goalRepository = goalRepository;
+        this.historyRepository = historyRepository;
         this.profileRepository = profileRepository;
         this.userRepository = userRepository;
     }
@@ -45,18 +49,17 @@ public class NutritionGoalService {
         return toResponse(goal);
     }
 
-    public NutritionGoalResponse calculateGoals(Long userId) {
+public NutritionGoalResponse calculateGoals(Long userId) {
 
-        NutritionGoal goal = goalRepository.findByUser_Id(userId)
-                .orElseGet(() -> calculateAndSave(userId));
+    NutritionGoal goal = goalRepository.findByUser_Id(userId)
+            .orElse(null);
 
-        if (goal.getSource() == GoalSource.AUTOMATIC) {
-            goal = calculateAndSave(userId);
-        }
-
-        return toResponse(goal);
+    if (goal == null || goal.getSource() == GoalSource.AUTOMATIC) {
+        goal = calculateAndSave(userId);
     }
 
+    return toResponse(goal);
+}
     public NutritionGoalResponse updateGoals(
             Long userId,
             UpdateNutritionGoalRequest request
@@ -72,12 +75,19 @@ public class NutritionGoalService {
                 GoalSource.MANUAL
         );
 
-        return toResponse(goalRepository.save(goal));
+        goal = goalRepository.save(goal);
+        saveHistory(goal);
+
+        return toResponse(goal);
     }
-public NutritionGoalResponse resetGoalsToAutomatic(Long userId) {
-    NutritionGoal goal = calculateAndSave(userId);
-    return toResponse(goal);
-}
+
+    public NutritionGoalResponse resetGoalsToAutomatic(Long userId) {
+
+        NutritionGoal goal = calculateAndSave(userId);
+
+        return toResponse(goal);
+    }
+
     private NutritionGoal calculateAndSave(Long userId) {
 
         UserProfile profile = profileRepository.findByUser_Id(userId)
@@ -192,7 +202,20 @@ public NutritionGoalResponse resetGoalsToAutomatic(Long userId) {
             );
         }
 
-        return goalRepository.save(goal);
+        goal = goalRepository.save(goal);
+        saveHistory(goal);
+
+        return goal;
+    }
+
+    private void saveHistory(NutritionGoal goal) {
+
+        NutritionGoalHistory history = new NutritionGoalHistory(
+                goal,
+                goal.getUpdatedAt()
+        );
+
+        historyRepository.save(history);
     }
 
     private BigDecimal getActivityFactor(ActivityLevel level) {

@@ -361,4 +361,88 @@ class ProfileNutritionIntegrationTests {
                 .andExpect(jsonPath("$.date").value(today.toString()))
                 .andExpect(jsonPath("$.consumedCalories").value(300.0));
     }
+
+    // NUTRITION HISTORY
+
+    @Test
+    void nutritionHistoryStoresGoalsAndIsolatesUsers() throws Exception {
+
+        TestUser userA = registerAndLogin();
+        TestUser userB = registerAndLogin();
+
+        createProfile(userA);
+
+        LocalDate today = LocalDate.now();
+
+        // Generam primul obiectiv automat.
+        mockMvc.perform(get("/api/nutrition/goals")
+                        .header("Authorization", "Bearer " + userA.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.source").value("AUTOMATIC"));
+
+        // Modificam obiectivele manual.
+        String manualGoals = """
+                {
+                    "targetCalories": 2500.00,
+                    "targetProtein": 160.00,
+                    "targetCarbohydrates": 280.00,
+                    "targetFat": 80.00
+                }
+                """;
+
+        mockMvc.perform(put("/api/nutrition/goals")
+                        .header("Authorization", "Bearer " + userA.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(manualGoals))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.source").value("MANUAL"));
+
+        // Revenim la obiectivele automate.
+        mockMvc.perform(post("/api/nutrition/goals/reset")
+                        .header("Authorization", "Bearer " + userA.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.source").value("AUTOMATIC"));
+
+        // Istoricul trebuie sa returneze ultima versiune
+        // a obiectivelor din ziua respectiva.
+        mockMvc.perform(get("/api/nutrition/history")
+                        .header("Authorization", "Bearer " + userA.token())
+                        .param("startDate", today.toString())
+                        .param("endDate", today.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.startDate").value(today.toString()))
+                .andExpect(jsonPath("$.endDate").value(today.toString()))
+                .andExpect(jsonPath("$.days.length()").value(1))
+                .andExpect(jsonPath("$.days[0].date").value(today.toString()))
+                .andExpect(jsonPath("$.days[0].targetSource").value("AUTOMATIC"))
+                .andExpect(jsonPath("$.days[0].targetCalories").value(3078.0))
+                .andExpect(jsonPath("$.days[0].targetProtein").value(144.0))
+                .andExpect(jsonPath("$.days[0].targetCarbohydrates").value(481.5))
+                .andExpect(jsonPath("$.days[0].targetFat").value(64.0));
+
+        // Utilizatorul B nu trebuie sa vada obiectivele utilizatorului A.
+        mockMvc.perform(get("/api/nutrition/history")
+                        .header("Authorization", "Bearer " + userB.token())
+                        .param("startDate", today.toString())
+                        .param("endDate", today.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.days.length()").value(1))
+                .andExpect(jsonPath("$.days[0].consumedCalories").value(0))
+                .andExpect(jsonPath("$.days[0].targetSource").doesNotExist());
+
+        // Intervalul invers trebuie respins.
+        mockMvc.perform(get("/api/nutrition/history")
+                        .header("Authorization", "Bearer " + userA.token())
+                        .param("startDate", today.toString())
+                        .param("endDate", today.minusDays(1).toString()))
+                .andExpect(status().isBadRequest());
+
+        // Nu permitem intervale mai mari de 90 de zile.
+        mockMvc.perform(get("/api/nutrition/history")
+                        .header("Authorization", "Bearer " + userA.token())
+                        .param("startDate", today.minusDays(90).toString())
+                        .param("endDate", today.toString()))
+                .andExpect(status().isBadRequest());
+    }
+
 }

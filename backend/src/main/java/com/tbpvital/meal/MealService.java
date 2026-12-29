@@ -135,6 +135,11 @@ public class MealService {
                 ));
     }
 
+    @Transactional(readOnly = true)
+    public MealResponse getMealResponseForSavedMeal(Meal meal) {
+        return toResponse(meal);
+    }
+
     private MealResponse toResponse(Meal meal) {
 
         List<MealItemResponse> items = meal.getItems()
