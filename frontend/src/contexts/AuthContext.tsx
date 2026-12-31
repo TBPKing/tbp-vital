@@ -17,6 +17,7 @@ type AuthResponse = {
   tokenType: string;
   userId: number;
   email: string;
+  displayName: string;
 };
 
 type AuthSession = {
@@ -24,12 +25,14 @@ type AuthSession = {
   tokenType: string;
   userId: number;
   email: string;
+  displayName: string;
 };
 
 type AuthContextType = {
   session: AuthSession | null;
   isLoading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
+  updateDisplayName: (displayName: string) => Promise<void>;
   signOut: () => Promise<void>;
 };
 
@@ -55,7 +58,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
             const parsedSession = JSON.parse(storedSession) as AuthSession;
 
             if (parsedSession.accessToken) {
-              setSession(parsedSession);
+              setSession({
+                ...parsedSession,
+                displayName: parsedSession.displayName ||
+                  parsedSession.email?.split('@')[0] || 'Utilizator',
+              });
             }
           }
         }
@@ -86,6 +93,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         tokenType: response.tokenType,
         userId: response.userId,
         email: response.email,
+        displayName: response.displayName || response.email.split('@')[0],
       };
 
       if (Platform.OS !== 'web') {
@@ -98,6 +106,23 @@ export function AuthProvider({ children }: AuthProviderProps) {
       setSession(newSession);
     },
     []
+  );
+
+  const updateDisplayName = useCallback(
+    async (displayName: string) => {
+      if (!session) return;
+
+      const updatedSession = { ...session, displayName };
+      setSession(updatedSession);
+
+      if (Platform.OS !== 'web') {
+        await SecureStore.setItemAsync(
+          SESSION_KEY,
+          JSON.stringify(updatedSession)
+        );
+      }
+    },
+    [session]
   );
 
   const signOut = useCallback(async () => {
@@ -114,6 +139,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         session,
         isLoading,
         signIn,
+        updateDisplayName,
         signOut,
       }}
     >

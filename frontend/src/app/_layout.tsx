@@ -27,6 +27,7 @@ function RootNavigator() {
 
       <Stack.Protected guard={!!session}>
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="edit-profile" />
       </Stack.Protected>
     </Stack>
   );

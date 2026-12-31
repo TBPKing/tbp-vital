@@ -583,6 +583,7 @@ export default function HomeScreen() {
           <View style={styles.header}>
             <View>
               <Text style={styles.logo}>NutriTrack</Text>
+              <Text style={styles.welcomeText}>Salut, {session?.displayName || 'Utilizator'}!</Text>
               <Text style={styles.subtitle}>
                 Rezumatul alimentației tale
               </Text>
@@ -590,7 +591,7 @@ export default function HomeScreen() {
 
             <View style={styles.profileIcon}>
               <Text style={styles.profileIconText}>
-                {session?.email?.charAt(0).toUpperCase() ?? 'U'}
+                {session?.displayName?.charAt(0).toUpperCase() ?? 'U'}
               </Text>
             </View>
           </View>
@@ -1036,6 +1037,12 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: '800',
     color: COLORS.primary,
+  },
+  welcomeText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.text,
+    marginTop: 6,
   },
   subtitle: {
     fontSize: 14,

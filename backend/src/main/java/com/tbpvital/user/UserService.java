@@ -1,48 +1,141 @@
-
 package com.tbpvital.user;
 
 import com.tbpvital.user.dto.AuthResponse;
 import com.tbpvital.user.dto.LoginRequest;
+import com.tbpvital.user.dto.ProfilePhotoData;
 import com.tbpvital.user.dto.RegisterRequest;
 import com.tbpvital.user.dto.UserResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.io.IOException;
+import java.util.Set;
 
 @Service
 public class UserService {
-    public UserResponse getUserById(Long id) {
-    UserAccount user = userRepository.findById(id)
-            .orElseThrow(() -> new ResponseStatusException(
-                    HttpStatus.NOT_FOUND,
-                    "Utilizatorul nu a fost gasit"
-            ));
 
-    return new UserResponse(
-            user.getId(),
-            user.getEmail(),
-            user.getCreatedAt()
+    private static final long MAX_PROFILE_PHOTO_SIZE = 5L * 1024 * 1024;
+    private static final Set<String> ALLOWED_PHOTO_TYPES = Set.of(
+            "image/jpeg", "image/png", "image/webp"
     );
- }
+
     private final UserRepository userRepository;
+    private final UserProfilePhotoRepository photoRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
 
     public UserService(
             UserRepository userRepository,
+            UserProfilePhotoRepository photoRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService
     ) {
         this.userRepository = userRepository;
+        this.photoRepository = photoRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
     }
 
+    public UserResponse getUserById(Long id) {
+        return toResponse(findUser(id));
+    }
+
+    @Transactional
+    public UserResponse updateDisplayName(Long id, String displayName) {
+        UserAccount user = findUser(id);
+        String normalizedName = normalizeDisplayName(displayName);
+        if (userRepository.existsByDisplayNameIgnoreCaseAndIdNot(normalizedName, id)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Acest nume de utilizator este deja folosit."
+            );
+        }
+        user.setDisplayName(normalizedName);
+        return toResponse(userRepository.saveAndFlush(user));
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isDisplayNameAvailable(String displayName, Long currentUserId) {
+        String normalizedName = normalizeDisplayName(displayName);
+        if (currentUserId == null) {
+            return !userRepository.existsByDisplayNameIgnoreCase(normalizedName);
+        }
+        UserAccount currentUser = findUser(currentUserId);
+        if (currentUser.getDisplayName().equalsIgnoreCase(normalizedName)) {
+            return true;
+        }
+        return !userRepository.existsByDisplayNameIgnoreCaseAndIdNot(normalizedName, currentUserId);
+    }
+
+    @Transactional
+    public void saveProfilePhoto(Long id, MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Selecteaza o fotografie."
+            );
+        }
+        if (file.getSize() > MAX_PROFILE_PHOTO_SIZE) {
+            throw new ResponseStatusException(
+                    HttpStatus.PAYLOAD_TOO_LARGE,
+                    "Fotografia nu poate depasi 5 MB."
+            );
+        }
+
+        String contentType = file.getContentType();
+        if (contentType == null || !ALLOWED_PHOTO_TYPES.contains(contentType.toLowerCase())) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                    "Format acceptat: JPEG, PNG sau WEBP."
+            );
+        }
+
+        UserAccount user = findUser(id);
+        try {
+            byte[] imageBytes = file.getBytes();
+            if (!hasValidImageSignature(imageBytes, contentType.toLowerCase())) {
+                throw new ResponseStatusException(
+                        HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                        "Fisierul nu contine o imagine valida pentru formatul declarat."
+                );
+            }
+
+            UserProfilePhoto photo = new UserProfilePhoto(
+                    user.getId(), imageBytes, contentType.toLowerCase()
+            );
+            photoRepository.save(photo);
+        } catch (IOException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Fotografia nu a putut fi citita."
+            );
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public ProfilePhotoData getProfilePhoto(Long id) {
+        return photoRepository.findById(id)
+                .map(photo -> new ProfilePhotoData(
+                        photo.getImageData(), photo.getContentType()
+                ))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Nu exista o fotografie de profil."
+                ));
+    }
+
+    @Transactional
+    public void deleteProfilePhoto(Long id) {
+        if (!userRepository.existsById(id)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND, "Utilizatorul nu a fost gasit."
+            );
+        }
+        photoRepository.deleteById(id);
+    }
+
     public UserResponse register(RegisterRequest request) {
-
         String email = request.email().trim().toLowerCase();
-
         if (userRepository.existsByEmail(email)) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
@@ -50,35 +143,28 @@ public class UserService {
             );
         }
 
-        String passwordHash = passwordEncoder.encode(
-                request.password()
-        );
+        String displayName = normalizeDisplayName(request.displayName());
+        if (userRepository.existsByDisplayNameIgnoreCase(displayName)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Acest nume de utilizator este deja folosit."
+            );
+        }
 
-        UserAccount user = new UserAccount(email, passwordHash);
-
-        UserAccount savedUser = userRepository.save(user);
-
-        return new UserResponse(
-                savedUser.getId(),
-                savedUser.getEmail(),
-                savedUser.getCreatedAt()
-        );
+        String passwordHash = passwordEncoder.encode(request.password());
+        UserAccount user = new UserAccount(email, passwordHash, displayName);
+        return toResponse(userRepository.saveAndFlush(user));
     }
 
     public AuthResponse login(LoginRequest request) {
-
         String email = request.email().trim().toLowerCase();
-
         UserAccount user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED,
                         "Email sau parola incorecta"
                 ));
 
-        if (!passwordEncoder.matches(
-                request.password(),
-                user.getPasswordHash()
-        )) {
+        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
                     "Email sau parola incorecta"
@@ -86,12 +172,57 @@ public class UserService {
         }
 
         String token = jwtService.generateToken(user);
-
         return new AuthResponse(
-                token,
-                "Bearer",
+                token, "Bearer", user.getId(), user.getEmail(), user.getDisplayName()
+        );
+    }
+
+    private boolean hasValidImageSignature(byte[] bytes, String contentType) {
+        if (bytes.length < 12) return false;
+
+        return switch (contentType) {
+            case "image/jpeg" -> (bytes[0] & 0xFF) == 0xFF
+                    && (bytes[1] & 0xFF) == 0xD8
+                    && (bytes[2] & 0xFF) == 0xFF;
+            case "image/png" -> (bytes[0] & 0xFF) == 0x89
+                    && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
+            case "image/webp" -> bytes[0] == 'R' && bytes[1] == 'I'
+                    && bytes[2] == 'F' && bytes[3] == 'F'
+                    && bytes[8] == 'W' && bytes[9] == 'E'
+                    && bytes[10] == 'B' && bytes[11] == 'P';
+            default -> false;
+        };
+    }
+
+    private String normalizeDisplayName(String displayName) {
+        if (displayName == null || displayName.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Numele de utilizator este obligatoriu."
+            );
+        }
+        String normalized = displayName.trim();
+        if (normalized.length() > 50) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Numele nu poate depasi 50 de caractere."
+            );
+        }
+        return normalized;
+    }
+
+    private UserAccount findUser(Long id) {
+        return userRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Utilizatorul nu a fost gasit"
+                ));
+    }
+
+    private UserResponse toResponse(UserAccount user) {
+        return new UserResponse(
                 user.getId(),
-                user.getEmail()
+                user.getEmail(),
+                user.getDisplayName(),
+                photoRepository.existsById(user.getId()),
+                user.getCreatedAt()
         );
     }
 }

@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.UUID;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -33,9 +34,10 @@ class AuthControllerIntegrationTests {
         String request = """
                 {
                     "email": "%s",
-                    "password": "Test12345!"
+                    "password": "Test12345!",
+                    "displayName": "%s"
                 }
-                """.formatted(email);
+                """.formatted(email, email.substring(0, email.indexOf('@')));
 
         mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -48,18 +50,22 @@ class AuthControllerIntegrationTests {
 
         String email = uniqueEmail();
 
+        String username = "Ana-" + UUID.randomUUID();
         String request = """
                 {
                     "email": "%s",
-                    "password": "Test12345!"
+                    "password": "Test12345!",
+                    "displayName": "%s"
                 }
-                """.formatted(email);
+                """.formatted(email, username);
 
         mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(request))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.email").value(email))
+                .andExpect(jsonPath("$.displayName").value(username))
+                .andExpect(jsonPath("$.hasProfilePhoto").value(false))
                 .andExpect(jsonPath("$.id").exists());
     }
 
@@ -73,9 +79,10 @@ class AuthControllerIntegrationTests {
         String request = """
                 {
                     "email": "%s",
-                    "password": "Test12345!"
+                    "password": "Test12345!",
+                    "displayName": "%s"
                 }
-                """.formatted(email);
+                """.formatted(email, "User-" + UUID.randomUUID());
 
         mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -104,7 +111,8 @@ class AuthControllerIntegrationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
                 .andExpect(jsonPath("$.tokenType").value("Bearer"))
-                .andExpect(jsonPath("$.email").value(email));
+                .andExpect(jsonPath("$.email").value(email))
+                .andExpect(jsonPath("$.displayName").value(email.substring(0, email.indexOf('@'))));
     }
 
     @Test
@@ -129,12 +137,85 @@ class AuthControllerIntegrationTests {
     }
 
     @Test
+    void registerWithDisplayNameLongerThan50CharactersReturns400() throws Exception {
+        String request = """
+                {
+                    "email": "%s",
+                    "password": "Test12345!",
+                    "displayName": "%s"
+                }
+                """.formatted(uniqueEmail(), "A".repeat(51));
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void registerWithoutUsernameReturns400() throws Exception {
+        String request = """
+                {
+                    "email": "%s",
+                    "password": "Test12345!"
+                }
+                """.formatted(uniqueEmail());
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void registerWithDuplicateUsernameReturns409IgnoringCase() throws Exception {
+        String emailOne = uniqueEmail();
+        String emailTwo = uniqueEmail();
+        String username = "Unique-" + UUID.randomUUID();
+
+        String firstRequest = """
+                {"email":"%s","password":"Test12345!","displayName":"%s"}
+                """.formatted(emailOne, username);
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON).content(firstRequest))
+                .andExpect(status().isCreated());
+
+        String secondRequest = """
+                {"email":"%s","password":"Test12345!","displayName":"%s"}
+                """.formatted(emailTwo, username.toLowerCase());
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON).content(secondRequest))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void usernameAvailabilityEndpointReflectsRegistration() throws Exception {
+        String username = "Availability-" + UUID.randomUUID();
+
+        mockMvc.perform(get("/api/auth/username-availability").param("username", username))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(true));
+
+        String request = """
+                {"email":"%s","password":"Test12345!","displayName":"%s"}
+                """.formatted(uniqueEmail(), username);
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/auth/username-availability").param("username", username.toLowerCase()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(false));
+    }
+
+    @Test
     void registerWithInvalidEmailReturns400() throws Exception {
 
         String request = """
                 {
                     "email": "email-invalid",
-                    "password": "Test12345!"
+                    "password": "Test12345!",
+                    "displayName": "Invalid User"
                 }
                 """;
 

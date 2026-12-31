@@ -8,6 +8,7 @@ import com.tbpvital.user.dto.UserResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -25,6 +26,13 @@ public class AuthController {
             @Valid @RequestBody RegisterRequest request
     ) {
         return userService.register(request);
+    }
+
+    @GetMapping("/username-availability")
+    public Map<String, Boolean> checkUsernameAvailability(
+            @RequestParam String username
+    ) {
+        return Map.of("available", userService.isDisplayNameAvailable(username, null));
     }
 
     @PostMapping("/login")

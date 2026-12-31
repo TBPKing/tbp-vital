@@ -33,7 +33,7 @@ class NutritionStatisticsAndMealPlanIntegrationTests {
         mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
-                                java.util.Map.of("email", email, "password", password))))
+                                java.util.Map.of("email", email, "password", password, "displayName", "User-" + UUID.randomUUID()))))
                 .andExpect(status().is2xxSuccessful());
 
         MvcResult result = mockMvc.perform(post("/api/auth/login")

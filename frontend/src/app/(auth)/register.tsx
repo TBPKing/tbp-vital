@@ -22,6 +22,7 @@ type RegisterResponse = {
 export default function RegisterScreen() {
   const router = useRouter();
 
+  const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -29,6 +30,34 @@ export default function RegisterScreen() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [usernameAvailability, setUsernameAvailability] = useState<boolean | null>(null);
+  const [isCheckingUsername, setIsCheckingUsername] = useState(false);
+
+  async function checkUsernameAvailability(value: string) {
+    const username = value.trim();
+    if (!username) {
+      setUsernameAvailability(null);
+      return false;
+    }
+    if (username.length > 50) {
+      setUsernameAvailability(false);
+      return false;
+    }
+
+    setIsCheckingUsername(true);
+    try {
+      const result = await apiRequest<{ available: boolean }>(
+        `/api/auth/username-availability?username=${encodeURIComponent(username)}`
+      );
+      setUsernameAvailability(result.available);
+      return result.available;
+    } catch {
+      setUsernameAvailability(null);
+      return null;
+    } finally {
+      setIsCheckingUsername(false);
+    }
+  }
 
   async function handleRegister() {
     setError('');
@@ -36,8 +65,23 @@ export default function RegisterScreen() {
 
     const normalizedEmail = email.trim().toLowerCase();
 
-    if (!normalizedEmail || !password || !confirmPassword) {
+    if (!displayName.trim() || !normalizedEmail || !password || !confirmPassword) {
       setError('Completează toate câmpurile.');
+      return;
+    }
+
+    if (displayName.trim().length > 50) {
+      setError('Numele nu poate depăși 50 de caractere.');
+      return;
+    }
+
+    const isUsernameAvailable = await checkUsernameAvailability(displayName);
+    if (isUsernameAvailable === false) {
+      setError('Acest nume de utilizator este deja folosit. Alege altul.');
+      return;
+    }
+    if (isUsernameAvailable === null) {
+      setError('Nu am putut verifica numele de utilizator. Verifică conexiunea și încearcă din nou.');
       return;
     }
 
@@ -62,6 +106,7 @@ export default function RegisterScreen() {
       await apiRequest<RegisterResponse>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({
+          displayName: displayName.trim(),
           email: normalizedEmail,
           password,
         }),
@@ -103,6 +148,31 @@ export default function RegisterScreen() {
           </Text>
 
           <View style={styles.form}>
+            <Text style={styles.label}>Nume de utilizator</Text>
+
+            <TextInput
+              style={styles.input}
+              placeholder="Ex: alexpopescu"
+              placeholderTextColor="#9CA3AF"
+              value={displayName}
+              onChangeText={(value) => {
+                setDisplayName(value);
+                setUsernameAvailability(null);
+              }}
+              onBlur={() => { void checkUsernameAvailability(displayName); }}
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={50}
+              editable={!isSubmitting}
+            />
+            {isCheckingUsername ? (
+              <Text style={styles.availabilityHint}>Se verifică disponibilitatea...</Text>
+            ) : usernameAvailability === true ? (
+              <Text style={styles.availabilitySuccess}>Numele de utilizator este disponibil.</Text>
+            ) : usernameAvailability === false && displayName.trim() ? (
+              <Text style={styles.availabilityError}>Numele de utilizator este deja folosit.</Text>
+            ) : null}
+
             <Text style={styles.label}>Adresa de email</Text>
 
             <TextInput
@@ -246,6 +316,9 @@ const styles = StyleSheet.create({
     color: '#374151',
     marginTop: 8,
   },
+  availabilityHint: { color: '#6B7280', fontSize: 12 },
+  availabilitySuccess: { color: '#15803D', fontSize: 12 },
+  availabilityError: { color: '#DC2626', fontSize: 12 },
   input: {
     height: 54,
     borderWidth: 1,

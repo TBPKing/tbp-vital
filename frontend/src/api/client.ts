@@ -7,7 +7,7 @@ if (!API_URL) {
   );
 }
 
-const BASE_URL = API_URL.replace(/\/+$/, '');
+export const API_BASE_URL = API_URL.replace(/\/+$/, '');
 
 type ApiRequestOptions = RequestInit & {
   token?: string;
@@ -20,8 +20,10 @@ export async function apiRequest<T>(
   const { token, ...requestOptions } = options;
 
   const headers = new Headers(requestOptions.headers);
+  const isMultipartBody =
+    typeof FormData !== 'undefined' && requestOptions.body instanceof FormData;
 
-  if (requestOptions.body && !headers.has('Content-Type')) {
+  if (requestOptions.body && !isMultipartBody && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
@@ -29,7 +31,7 @@ export async function apiRequest<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(`${BASE_URL}${path}`, {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
     ...requestOptions,
     headers,
   });

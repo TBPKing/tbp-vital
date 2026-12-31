@@ -34,9 +34,10 @@ class MealControllerIntegrationTests {
         String registerRequest = """
                 {
                     "email": "%s",
-                    "password": "Test12345!"
+                    "password": "Test12345!",
+                    "displayName": "%s"
                 }
-                """.formatted(email);
+                """.formatted(email, "User-" + UUID.randomUUID());
 
         mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)

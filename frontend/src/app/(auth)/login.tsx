@@ -3,6 +3,7 @@ import { useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -58,9 +59,12 @@ export default function LoginScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.content}>
-          <View style={styles.logoContainer}>
-            <Text style={styles.logo}>N</Text>
-          </View>
+          <Image
+            source={require('../../../assets/images/login-hero.png')}
+            style={styles.heroImage}
+            resizeMode="contain"
+            accessibilityLabel="Imagine de prezentare TBP Vital"
+          />
 
           <Text style={styles.title}>Bine ai revenit!</Text>
           <Text style={styles.subtitle}>
@@ -165,20 +169,11 @@ const styles = StyleSheet.create({
     maxWidth: 420,
     alignSelf: 'center',
   },
-  logoContainer: {
-    width: 64,
-    height: 64,
-    borderRadius: 20,
-    backgroundColor: '#16A34A',
-    justifyContent: 'center',
-    alignItems: 'center',
+  heroImage: {
+    width: 132,
+    height: 132,
     alignSelf: 'center',
-    marginBottom: 28,
-  },
-  logo: {
-    color: '#FFFFFF',
-    fontSize: 36,
-    fontWeight: '800',
+    marginBottom: 20,
   },
   title: {
     fontSize: 30,

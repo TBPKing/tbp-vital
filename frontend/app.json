@@ -33,7 +33,13 @@
           "imageWidth": 76
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Permite accesul la fotografii pentru a seta poza de profil TBP Vital."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

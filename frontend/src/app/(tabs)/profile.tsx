@@ -1,8 +1,12 @@
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useFocusEffect, router } from 'expo-router';
+import { File, Paths } from 'expo-file-system';
 import {
   ActivityIndicator,
+  Image,
   Pressable,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -11,7 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { apiRequest } from '@/api/client';
+import { API_BASE_URL, apiRequest } from '@/api/client';
 import { useAuth } from '@/contexts/AuthContext';
 
 const COLORS = {
@@ -43,6 +47,14 @@ type ProfileResponse = {
   weightKg: number;
   activityLevel: ActivityLevel;
   fitnessGoal: FitnessGoal;
+};
+
+type UserAccountResponse = {
+  id: number;
+  email: string;
+  displayName: string;
+  hasProfilePhoto: boolean;
+  createdAt: string;
 };
 
 type ProfileForm = {
@@ -118,9 +130,13 @@ const GOAL_OPTIONS: {
 ];
 
 export default function ProfileScreen() {
-  const { session, signOut } = useAuth();
+  const { session, signOut, updateDisplayName: updateSessionDisplayName } = useAuth();
 
   const [form, setForm] = useState<ProfileForm>(INITIAL_FORM);
+  const [displayName, setDisplayName] = useState(session?.displayName ?? '');
+  const [hasProfilePhoto, setHasProfilePhoto] = useState(false);
+  const [photoVersion, setPhotoVersion] = useState(0);
+  const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
@@ -128,6 +144,94 @@ export default function ProfileScreen() {
   const [success, setSuccess] = useState<string | null>(null);
 
   const accessToken = session?.accessToken;
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!accessToken) return undefined;
+
+      let isActive = true;
+
+      async function loadAccount() {
+        try {
+          const account = await apiRequest<UserAccountResponse>('/api/users/me', {
+            token: accessToken,
+          });
+          if (!isActive) return;
+          setDisplayName(account.displayName);
+          setHasProfilePhoto(account.hasProfilePhoto);
+          setPhotoVersion(Date.now());
+          if (session?.displayName !== account.displayName) {
+            await updateSessionDisplayName(account.displayName);
+          }
+        } catch (err) {
+          if (isActive) {
+            setError(err instanceof Error ? err.message : 'Nu am putut încărca datele contului.');
+          }
+        }
+      }
+
+      void loadAccount();
+      return () => { isActive = false; };
+    }, [accessToken, session, updateSessionDisplayName])
+  );
+
+  useEffect(() => {
+    if (!hasProfilePhoto || !accessToken) {
+      return;
+    }
+
+    let isActive = true;
+    let objectUrl: string | null = null;
+
+    async function loadPhoto() {
+      const photoUrl = `${API_BASE_URL}/api/users/me/photo?v=${photoVersion}`;
+
+      try {
+        const response = await fetch(photoUrl, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (!response.ok) {
+          throw new Error(`Nu am putut încărca fotografia (HTTP ${response.status}).`);
+        }
+
+        if (Platform.OS === 'web') {
+          const blob = await response.blob();
+          const generatedUrl = URL.createObjectURL(blob);
+          if (isActive) {
+            objectUrl = generatedUrl;
+            setPhotoUri(generatedUrl);
+          } else {
+            URL.revokeObjectURL(generatedUrl);
+          }
+          return;
+        }
+
+        // Native Image nu gestionează întotdeauna corect requesturile protejate
+        // cu Authorization. Descărcăm poza autentificat și o afișăm local.
+        const contentType = response.headers.get('content-type')?.split(';')[0] ?? 'image/jpeg';
+        const extension = contentType === 'image/png'
+          ? 'png'
+          : contentType === 'image/webp'
+            ? 'webp'
+            : 'jpg';
+        const localPhoto = new File(Paths.cache, `tbp-profile-${Date.now()}.${extension}`);
+        localPhoto.create();
+        await localPhoto.write(new Uint8Array(await response.arrayBuffer()));
+        if (isActive) setPhotoUri(localPhoto.uri);
+      } catch (err) {
+        if (isActive) {
+          setPhotoUri(null);
+          setError(err instanceof Error ? err.message : 'Nu am putut încărca fotografia de profil.');
+        }
+      }
+    }
+
+    void loadPhoto();
+    return () => {
+      isActive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [hasProfilePhoto, accessToken, photoVersion]);
 
   useEffect(() => {
     if (!accessToken) {
@@ -345,23 +449,36 @@ export default function ProfileScreen() {
           </Text>
 
           <View style={styles.card}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>
-                {session?.email?.charAt(0).toUpperCase() ?? 'U'}
-              </Text>
+            <View style={styles.accountHeader}>
+              {hasProfilePhoto && photoUri ? (
+                <Image
+                  key={photoVersion}
+                  source={{ uri: photoUri }}
+                  style={styles.avatarImage}
+                />
+              ) : (
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarText}>
+                    {(displayName ?? '').trim().charAt(0).toUpperCase() || 'U'}
+                  </Text>
+                </View>
+              )}
+              <View style={styles.accountDetails}>
+                <Text style={styles.accountName}>{displayName || 'Utilizator'}</Text>
+                <Text style={styles.accountEmail}>{session?.email ?? '-'}</Text>
+              </View>
             </View>
 
-            <Text style={styles.cardTitle}>Datele contului</Text>
+            <Pressable
+              style={({ pressed }) => [
+                styles.editProfileButton,
+                pressed && styles.buttonPressed,
+              ]}
+              onPress={() => router.push('/edit-profile')}
+            >
+              <Text style={styles.editProfileButtonText}>Editează profilul</Text>
+            </Pressable>
 
-            <View style={styles.infoGroup}>
-              <Text style={styles.label}>Adresă de email</Text>
-              <Text style={styles.value}>{session?.email ?? '-'}</Text>
-            </View>
-
-            <View style={styles.infoGroup}>
-              <Text style={styles.label}>ID utilizator</Text>
-              <Text style={styles.value}>{session?.userId ?? '-'}</Text>
-            </View>
           </View>
 
           <View style={styles.card}>
@@ -620,6 +737,41 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: '800',
     color: COLORS.primary,
+  },
+  accountHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+  },
+  avatarImage: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: '#E5F6ED',
+  },
+  accountDetails: {
+    flex: 1,
+    gap: 6,
+  },
+  accountName: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: COLORS.text,
+  },
+  accountEmail: {
+    fontSize: 13,
+    color: COLORS.secondary,
+  },
+  editProfileButton: {
+    backgroundColor: COLORS.primary,
+    borderRadius: 11,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  editProfileButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
   },
   cardTitle: {
     fontSize: 17,
