@@ -20,6 +20,9 @@ public class UserAccount {
     @Column(nullable = false, length = 50)
     private String displayName;
 
+    @Column(name = "email_verified", nullable = false)
+    private boolean emailVerified = true;
+
     @Column(nullable = false)
     private LocalDateTime createdAt;
 
@@ -30,6 +33,7 @@ public class UserAccount {
         this.email = email;
         this.passwordHash = passwordHash;
         this.displayName = displayName;
+        this.emailVerified = false;
         this.createdAt = LocalDateTime.now();
     }
 
@@ -39,4 +43,6 @@ public class UserAccount {
     public String getDisplayName() { return displayName; }
     public void setDisplayName(String displayName) { this.displayName = displayName; }
     public LocalDateTime getCreatedAt() { return createdAt; }
+    public boolean isEmailVerified() { return emailVerified; }
+    public void setEmailVerified(boolean emailVerified) { this.emailVerified = emailVerified; }
 }

@@ -1,5 +1,6 @@
 package com.tbpvital.user;
 
+import com.tbpvital.user.dto.DeleteAccountRequest;
 import com.tbpvital.user.dto.ProfilePhotoData;
 import com.tbpvital.user.dto.UpdateDisplayNameRequest;
 import com.tbpvital.user.dto.UserResponse;
@@ -63,6 +64,15 @@ public class UserController {
                 .contentType(MediaType.parseMediaType(photo.contentType()))
                 .cacheControl(CacheControl.noCache())
                 .body(photo.data());
+    }
+
+    @DeleteMapping("/me")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteCurrentUser(
+            @AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody DeleteAccountRequest request
+    ) {
+        userService.deleteAccount(currentUserId(jwt), request);
     }
 
     @DeleteMapping("/me/photo")

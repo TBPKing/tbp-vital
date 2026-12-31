@@ -1,11 +1,13 @@
 package com.tbpvital.user;
 
 import com.tbpvital.user.dto.AuthResponse;
+import com.tbpvital.user.dto.DeleteAccountRequest;
 import com.tbpvital.user.dto.LoginRequest;
 import com.tbpvital.user.dto.ProfilePhotoData;
 import com.tbpvital.user.dto.RegisterRequest;
 import com.tbpvital.user.dto.UserResponse;
 import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,17 +29,23 @@ public class UserService {
     private final UserProfilePhotoRepository photoRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final EmailVerificationService emailVerificationService;
+    private final boolean requireEmailVerification;
 
     public UserService(
             UserRepository userRepository,
             UserProfilePhotoRepository photoRepository,
             PasswordEncoder passwordEncoder,
-            JwtService jwtService
+            JwtService jwtService,
+            EmailVerificationService emailVerificationService,
+            @Value("${app.email.require-verification:true}") boolean requireEmailVerification
     ) {
         this.userRepository = userRepository;
         this.photoRepository = photoRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.emailVerificationService = emailVerificationService;
+        this.requireEmailVerification = requireEmailVerification;
     }
 
     public UserResponse getUserById(Long id) {
@@ -134,6 +142,7 @@ public class UserService {
         photoRepository.deleteById(id);
     }
 
+    @Transactional
     public UserResponse register(RegisterRequest request) {
         String email = request.email().trim().toLowerCase();
         if (userRepository.existsByEmail(email)) {
@@ -152,8 +161,24 @@ public class UserService {
         }
 
         String passwordHash = passwordEncoder.encode(request.password());
-        UserAccount user = new UserAccount(email, passwordHash, displayName);
-        return toResponse(userRepository.saveAndFlush(user));
+        UserAccount user = userRepository.saveAndFlush(
+                new UserAccount(email, passwordHash, displayName));
+        emailVerificationService.createAndSend(user);
+        return toResponse(user);
+    }
+
+    @Transactional
+    public void deleteAccount(Long id, DeleteAccountRequest request) {
+        UserAccount user = findUser(id);
+        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "Parola introdusa este incorecta. Contul nu a fost sters."
+            );
+        }
+
+        // Constrangerile ON DELETE CASCADE elimina datele personale asociate.
+        // Catalogul global de alimente ramane intact.
+        userRepository.delete(user);
     }
 
     public AuthResponse login(LoginRequest request) {
@@ -168,6 +193,13 @@ public class UserService {
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
                     "Email sau parola incorecta"
+            );
+        }
+
+        if (requireEmailVerification && !user.isEmailVerified()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Adresa de email nu este confirmată. Verifică inboxul sau solicită retrimiterea linkului."
             );
         }
 

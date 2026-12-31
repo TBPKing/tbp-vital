@@ -20,6 +20,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class NutritionStatisticsAndMealPlanIntegrationTests {
 
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.tbpvital.user.VerificationEmailSender verificationEmailSender;
+
+
     @Autowired
     private MockMvc mockMvc;
 

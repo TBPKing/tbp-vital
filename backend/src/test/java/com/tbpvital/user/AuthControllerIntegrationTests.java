@@ -11,6 +11,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.verify;
+import org.mockito.ArgumentCaptor;
 
 import java.util.UUID;
 
@@ -19,17 +24,28 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest
+@org.springframework.test.context.TestPropertySource(properties = "app.email.require-verification=true")
 @AutoConfigureMockMvc
 class AuthControllerIntegrationTests {
 
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @MockitoBean
+    private VerificationEmailSender verificationEmailSender;
+
     private String uniqueEmail() {
         return "test-" + UUID.randomUUID() + "@tbpvital.com";
     }
 
     private void registerUser(String email) throws Exception {
+        doNothing().when(verificationEmailSender).sendVerificationEmail(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
 
         String request = """
                 {
@@ -43,11 +59,15 @@ class AuthControllerIntegrationTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(request))
                 .andExpect(status().isCreated());
+        UserAccount user = userRepository.findByEmail(email).orElseThrow();
+        user.setEmailVerified(true);
+        userRepository.save(user);
     }
 
     @Test
     void registerWithValidDataReturns201() throws Exception {
 
+        doNothing().when(verificationEmailSender).sendVerificationEmail(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
         String email = uniqueEmail();
 
         String username = "Ana-" + UUID.randomUUID();
@@ -71,7 +91,7 @@ class AuthControllerIntegrationTests {
 
     @Test
     void registerWithExistingEmailReturns409() throws Exception {
-
+        doNothing().when(verificationEmailSender).sendVerificationEmail(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
         String email = uniqueEmail();
 
         registerUser(email);
@@ -113,6 +133,96 @@ class AuthControllerIntegrationTests {
                 .andExpect(jsonPath("$.tokenType").value("Bearer"))
                 .andExpect(jsonPath("$.email").value(email))
                 .andExpect(jsonPath("$.displayName").value(email.substring(0, email.indexOf('@'))));
+    }
+
+
+    @Test
+    void verificationLinkConfirmsEmailAndAllowsLogin() throws Exception {
+        doNothing().when(verificationEmailSender).sendVerificationEmail(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+        String email = uniqueEmail();
+        String username = "Verify-" + UUID.randomUUID();
+        String register = """
+                {"email":"%s","password":"Test12345!","displayName":"%s"}
+                """.formatted(email, username);
+        mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(register))
+                .andExpect(status().isCreated());
+
+        ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(verificationEmailSender).sendVerificationEmail(org.mockito.ArgumentMatchers.eq(email), urlCaptor.capture());
+        String verificationUrl = urlCaptor.getValue();
+        String token = verificationUrl.substring(verificationUrl.indexOf("token=") + 6);
+
+        mockMvc.perform(get("/api/auth/verify-email").param("token", token))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("confirmată")));
+
+        String login = """
+                {"email":"%s","password":"Test12345!"}
+                """.formatted(email);
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content(login))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty());
+
+        mockMvc.perform(get("/api/auth/verify-email").param("token", token))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void expiredVerificationLinkReturns410() throws Exception {
+        doNothing().when(verificationEmailSender).sendVerificationEmail(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+        String email = uniqueEmail();
+        String register = """
+                {"email":"%s","password":"Test12345!","displayName":"Expired-%s"}
+                """.formatted(email, UUID.randomUUID());
+        mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(register))
+                .andExpect(status().isCreated());
+        UserAccount user = userRepository.findByEmail(email).orElseThrow();
+        jdbcTemplate.update("UPDATE email_verification_tokens SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 hour' WHERE user_id = ?", user.getId());
+        ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(verificationEmailSender).sendVerificationEmail(org.mockito.ArgumentMatchers.eq(email), urlCaptor.capture());
+        String token = urlCaptor.getValue().substring(urlCaptor.getValue().indexOf("token=") + 6);
+        mockMvc.perform(get("/api/auth/verify-email").param("token", token))
+                .andExpect(status().isGone());
+    }
+
+    @Test
+    void resendVerificationCreatesNewLinkAndInvalidatesPreviousLink() throws Exception {
+        doNothing().when(verificationEmailSender).sendVerificationEmail(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+        String email = uniqueEmail();
+        String register = """
+                {"email":"%s","password":"Test12345!","displayName":"Resend-%s"}
+                """.formatted(email, UUID.randomUUID());
+        mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(register))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + email + "\"}"))
+                .andExpect(status().isOk());
+        ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(verificationEmailSender, org.mockito.Mockito.times(2))
+                .sendVerificationEmail(org.mockito.ArgumentMatchers.eq(email), urlCaptor.capture());
+        java.util.List<String> urls = urlCaptor.getAllValues();
+        String oldToken = urls.get(0).substring(urls.get(0).indexOf("token=") + 6);
+        String newToken = urls.get(1).substring(urls.get(1).indexOf("token=") + 6);
+        mockMvc.perform(get("/api/auth/verify-email").param("token", oldToken))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/auth/verify-email").param("token", newToken))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void loginBeforeEmailVerificationReturns403() throws Exception {
+        String email = uniqueEmail();
+        doNothing().when(verificationEmailSender).sendVerificationEmail(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+        String register = """
+                {"email":"%s","password":"Test12345!","displayName":"Blocked-%s"}
+                """.formatted(email, UUID.randomUUID());
+        mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(register))
+                .andExpect(status().isCreated());
+        String login = """
+                {"email":"%s","password":"Test12345!"}
+                """.formatted(email);
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content(login))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -169,6 +279,7 @@ class AuthControllerIntegrationTests {
 
     @Test
     void registerWithDuplicateUsernameReturns409IgnoringCase() throws Exception {
+        doNothing().when(verificationEmailSender).sendVerificationEmail(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
         String emailOne = uniqueEmail();
         String emailTwo = uniqueEmail();
         String username = "Unique-" + UUID.randomUUID();
@@ -190,6 +301,7 @@ class AuthControllerIntegrationTests {
 
     @Test
     void usernameAvailabilityEndpointReflectsRegistration() throws Exception {
+        doNothing().when(verificationEmailSender).sendVerificationEmail(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
         String username = "Availability-" + UUID.randomUUID();
 
         mockMvc.perform(get("/api/auth/username-availability").param("username", username))

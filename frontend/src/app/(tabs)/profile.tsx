@@ -5,6 +5,7 @@ import { File, Paths } from 'expo-file-system';
 import {
   ActivityIndicator,
   Image,
+  Modal,
   Pressable,
   Platform,
   StyleSheet,
@@ -140,6 +141,10 @@ export default function ProfileScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [isDeleteModalVisible, setIsDeleteModalVisible] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -425,6 +430,44 @@ export default function ProfileScreen() {
     }
   }
 
+  function closeDeleteModal() {
+    if (isDeletingAccount) return;
+    setIsDeleteModalVisible(false);
+    setDeletePassword('');
+    setDeleteError(null);
+  }
+
+  async function handleDeleteAccount() {
+    if (!accessToken) {
+      setDeleteError('Sesiunea a expirat. Autentifică-te din nou.');
+      return;
+    }
+    if (!deletePassword.trim()) {
+      setDeleteError('Introdu parola pentru a confirma ștergerea contului.');
+      return;
+    }
+
+    setIsDeletingAccount(true);
+    setDeleteError(null);
+    try {
+      await apiRequest<void>('/api/users/me', {
+        method: 'DELETE',
+        token: accessToken,
+        body: JSON.stringify({ password: deletePassword }),
+      });
+
+      setIsDeleteModalVisible(false);
+      setDeletePassword('');
+      await signOut();
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Contul nu a putut fi șters. Încearcă din nou.'
+      );
+    } finally {
+      setIsDeletingAccount(false);
+    }
+  }
+
   if (isLoading) {
     return (
       <SafeAreaView style={styles.centeredContainer}>
@@ -673,8 +716,88 @@ export default function ProfileScreen() {
               <Text style={styles.logoutButtonText}>Deconectare</Text>
             )}
           </Pressable>
+
+          <View style={styles.deleteAccountCard}>
+            <Text style={styles.deleteAccountTitle}>Șterge contul</Text>
+            <Text style={styles.deleteAccountDescription}>
+              Ștergerea contului este permanentă. Profilul, mesele, greutatea,
+              obiectivele, planificările și fotografia de profil vor fi eliminate.
+            </Text>
+            <Pressable
+              style={({ pressed }) => [
+                styles.deleteAccountButton,
+                pressed && styles.buttonPressed,
+              ]}
+              onPress={() => {
+                setDeleteError(null);
+                setDeletePassword('');
+                setIsDeleteModalVisible(true);
+              }}
+            >
+              <Text style={styles.deleteAccountButtonText}>Șterge definitiv contul</Text>
+            </Pressable>
+          </View>
         </View>
       </ScrollView>
+
+      <Modal
+        visible={isDeleteModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={closeDeleteModal}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.deleteModalCard}>
+            <Text style={styles.deleteModalTitle}>Confirmă ștergerea contului</Text>
+            <Text style={styles.deleteModalDescription}>
+              Această acțiune este permanentă și nu poate fi anulată. Introdu parola
+              contului pentru a continua.
+            </Text>
+            <Text style={styles.label}>Parola actuală</Text>
+            <TextInput
+              style={styles.input}
+              value={deletePassword}
+              onChangeText={(value) => {
+                setDeletePassword(value);
+                setDeleteError(null);
+              }}
+              placeholder="Introdu parola"
+              placeholderTextColor="#A0AAA4"
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!isDeletingAccount}
+              returnKeyType="done"
+              onSubmitEditing={() => void handleDeleteAccount()}
+            />
+            {deleteError && (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>{deleteError}</Text>
+              </View>
+            )}
+            <View style={styles.deleteModalActions}>
+              <Pressable
+                style={[styles.cancelDeleteButton, isDeletingAccount && styles.buttonDisabled]}
+                onPress={closeDeleteModal}
+                disabled={isDeletingAccount}
+              >
+                <Text style={styles.cancelDeleteButtonText}>Anulează</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.confirmDeleteButton, isDeletingAccount && styles.buttonDisabled]}
+                onPress={() => void handleDeleteAccount()}
+                disabled={isDeletingAccount}
+              >
+                {isDeletingAccount ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.confirmDeleteButtonText}>Șterge contul</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -931,6 +1054,93 @@ const styles = StyleSheet.create({
   logoutButtonText: {
     color: '#FFFFFF',
     fontSize: 15,
+    fontWeight: '700',
+  },
+  deleteAccountCard: {
+    backgroundColor: '#FFF7F7',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    padding: 20,
+    marginTop: 16,
+    gap: 12,
+  },
+  deleteAccountTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: COLORS.danger,
+  },
+  deleteAccountDescription: {
+    fontSize: 13,
+    color: COLORS.secondary,
+    lineHeight: 19,
+  },
+  deleteAccountButton: {
+    borderWidth: 1,
+    borderColor: COLORS.danger,
+    borderRadius: 11,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  deleteAccountButtonText: {
+    color: COLORS.danger,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.48)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 22,
+  },
+  deleteModalCard: {
+    width: '100%',
+    maxWidth: 440,
+    backgroundColor: COLORS.card,
+    borderRadius: 18,
+    padding: 22,
+    gap: 13,
+  },
+  deleteModalTitle: {
+    fontSize: 19,
+    fontWeight: '800',
+    color: COLORS.text,
+  },
+  deleteModalDescription: {
+    fontSize: 14,
+    color: COLORS.secondary,
+    lineHeight: 21,
+  },
+  deleteModalActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  cancelDeleteButton: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 11,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  cancelDeleteButtonText: {
+    color: COLORS.text,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  confirmDeleteButton: {
+    flex: 1,
+    backgroundColor: COLORS.danger,
+    borderRadius: 11,
+    paddingVertical: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmDeleteButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
     fontWeight: '700',
   },
   buttonPressed: {

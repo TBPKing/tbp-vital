@@ -112,11 +112,11 @@ export default function RegisterScreen() {
         }),
       });
 
-      setSuccess('Contul a fost creat cu succes! Te poți autentifica.');
+      setSuccess('Contul a fost creat! Ți-am trimis un email cu linkul de confirmare. Verifică și folderul Spam. După confirmare te vei putea autentifica.');
 
       setTimeout(() => {
         router.replace('/(auth)/login');
-      }, 1200);
+      }, 3500);
     } catch (err) {
       setError(
         err instanceof Error

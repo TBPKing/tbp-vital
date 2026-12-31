@@ -378,39 +378,27 @@ private String clean(String value) {
 
     private BatchResult saveBatch(ArrayList<FoodRow> batch) {
 
-        int[][] results = jdbcTemplate.batchUpdate(
-                INSERT_SQL,
-                batch,
-                BATCH_SIZE,
-                (statement, row) -> {
+        String values = String.join(", ", java.util.Collections.nCopies(
+                batch.size(), "(?, ?, ?, ?, ?, ?, ?, ?)"
+        ));
+        String sql = "INSERT INTO foods (name, calories, protein, carbohydrates, fat, source, external_id, barcode) "
+                + "VALUES " + values + " ON CONFLICT DO NOTHING";
 
-                    statement.setString(1, row.name());
-                    statement.setBigDecimal(2, row.calories());
-                    statement.setBigDecimal(3, row.protein());
-                    statement.setBigDecimal(4, row.carbohydrates());
-                    statement.setBigDecimal(5, row.fat());
-                    statement.setString(6, SOURCE);
-                    statement.setString(7, row.code());
-                    statement.setString(8, row.code());
-                }
-        );
-
-        int inserted = 0;
-        int duplicates = 0;
-
-        for (int[] batchResults : results) {
-            for (int result : batchResults) {
-
-                if (result > 0
-                        || result == java.sql.Statement.SUCCESS_NO_INFO) {
-                    inserted++;
-                } else {
-                    duplicates++;
-                }
+        int inserted = jdbcTemplate.update(sql, statement -> {
+            int parameterIndex = 1;
+            for (FoodRow row : batch) {
+                statement.setString(parameterIndex++, row.name());
+                statement.setBigDecimal(parameterIndex++, row.calories());
+                statement.setBigDecimal(parameterIndex++, row.protein());
+                statement.setBigDecimal(parameterIndex++, row.carbohydrates());
+                statement.setBigDecimal(parameterIndex++, row.fat());
+                statement.setString(parameterIndex++, SOURCE);
+                statement.setString(parameterIndex++, row.code());
+                statement.setString(parameterIndex++, row.code());
             }
-        }
+        });
 
-        return new BatchResult(inserted, duplicates);
+        return new BatchResult(inserted, batch.size() - inserted);
     }
 
     private record FoodRow(

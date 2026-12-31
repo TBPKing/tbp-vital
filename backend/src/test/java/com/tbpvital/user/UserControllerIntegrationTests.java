@@ -3,6 +3,7 @@ package com.tbpvital.user;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
@@ -20,8 +21,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class UserControllerIntegrationTests {
 
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.tbpvital.user.VerificationEmailSender verificationEmailSender;
+
+
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     private String registerAndLogin(String email) throws Exception {
 
@@ -62,6 +70,133 @@ class UserControllerIntegrationTests {
         }
 
         return matcher.group(1);
+    }
+
+    @Test
+    void accountDeletionRequiresCorrectPasswordAndRemovesPersonalData() throws Exception {
+        String displayName = "Delete-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String email = displayName.toLowerCase() + "@tbpvital.com";
+        String token = registerAndLogin(email);
+        Long userId = jdbcTemplate.queryForObject(
+                "SELECT id FROM users WHERE email = ?", Long.class, email
+        );
+
+        // Populate representative user-owned data to verify database cascades.
+        jdbcTemplate.update("""
+                INSERT INTO user_profiles (
+                    activity_level, birth_date, fitness_goal, height_cm, sex, weight_kg, user_id
+                ) VALUES ('MODERATE', DATE '2000-01-01', 'GAIN_MUSCLE', 187, 'MALE', 86, ?)
+                """, userId);
+        jdbcTemplate.update("""
+                INSERT INTO nutrition_goals (
+                    source, target_calories, target_carbohydrates, target_fat,
+                    target_protein, updated_at, user_id
+                ) VALUES ('AUTOMATIC', 3000, 400, 80, 150, CURRENT_TIMESTAMP, ?)
+                """, userId);
+        jdbcTemplate.update("""
+                INSERT INTO nutrition_goal_history (
+                    user_id, target_calories, target_protein, target_carbohydrates,
+                    target_fat, source, effective_at
+                ) VALUES (?, 3000, 150, 400, 80, 'AUTOMATIC', CURRENT_TIMESTAMP)
+                """, userId);
+        jdbcTemplate.update("""
+                INSERT INTO weight_entries (created_at, measurement_date, weight_kg, user_id)
+                VALUES (CURRENT_TIMESTAMP, CURRENT_DATE, 86, ?)
+                """, userId);
+        jdbcTemplate.update("""
+                INSERT INTO user_profile_photos (user_id, image_data, content_type)
+                VALUES (?, decode('89504E470D0A1A0A', 'hex'), 'image/png')
+                """, userId);
+
+        Long foodId = jdbcTemplate.queryForObject("""
+                INSERT INTO foods (calories, carbohydrates, fat, name, protein)
+                VALUES (100, 10, 2, ?, 5)
+                RETURNING id
+                """, Long.class, "Account deletion test food " + UUID.randomUUID());
+        Long mealId = jdbcTemplate.queryForObject("""
+                INSERT INTO meals (created_at, meal_date, meal_type, user_id)
+                VALUES (CURRENT_TIMESTAMP, CURRENT_DATE, 'BREAKFAST', ?)
+                RETURNING id
+                """, Long.class, userId);
+        jdbcTemplate.update("""
+                INSERT INTO meal_items (
+                    calories_per100g, carbohydrates_per100g, fat_per100g,
+                    protein_per100g, quantity_grams, food_id, meal_id
+                ) VALUES (100, 10, 2, 5, 150, ?, ?)
+                """, foodId, mealId);
+        Long savedMealId = jdbcTemplate.queryForObject("""
+                INSERT INTO saved_meals (user_id, name, meal_type, created_at)
+                VALUES (?, 'Test saved meal', 'BREAKFAST', CURRENT_TIMESTAMP)
+                RETURNING id
+                """, Long.class, userId);
+        jdbcTemplate.update("""
+                INSERT INTO saved_meal_items (
+                    saved_meal_id, food_id, food_name, quantity_grams,
+                    calories_per100g, protein_per100g, carbohydrates_per100g, fat_per100g
+                ) VALUES (?, ?, 'Test food', 150, 100, 5, 10, 2)
+                """, savedMealId, foodId);
+        jdbcTemplate.update("""
+                INSERT INTO user_favorite_foods (user_id, food_id, created_at)
+                VALUES (?, ?, CURRENT_TIMESTAMP)
+                """, userId, foodId);
+        jdbcTemplate.update("""
+                INSERT INTO meal_plans (user_id, saved_meal_id, planned_date)
+                VALUES (?, ?, CURRENT_DATE)
+                """, userId, savedMealId);
+
+        mockMvc.perform(delete("/api/users/me")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"WrongPassword!\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("incorecta")));
+        org.junit.jupiter.api.Assertions.assertEquals(1,
+                jdbcTemplate.queryForObject("SELECT COUNT(*) FROM users WHERE id = ?", Integer.class, userId));
+
+        mockMvc.perform(delete("/api/users/me")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"Test12345!\"}"))
+                .andExpect(status().isNoContent());
+
+        assertNoRows("users", "id", userId);
+        assertNoRows("user_profiles", "user_id", userId);
+        assertNoRows("nutrition_goals", "user_id", userId);
+        assertNoRows("nutrition_goal_history", "user_id", userId);
+        assertNoRows("weight_entries", "user_id", userId);
+        assertNoRows("user_profile_photos", "user_id", userId);
+        assertNoRows("meals", "user_id", userId);
+        assertNoRows("meal_items", "meal_id", mealId);
+        assertNoRows("saved_meals", "user_id", userId);
+        assertNoRows("saved_meal_items", "saved_meal_id", savedMealId);
+        assertNoRows("user_favorite_foods", "user_id", userId);
+        assertNoRows("meal_plans", "user_id", userId);
+        assertNoRows("email_verification_tokens", "user_id", userId);
+
+        // Shared food-catalog entries are not owned by an account and must remain.
+        org.junit.jupiter.api.Assertions.assertEquals(1,
+                jdbcTemplate.queryForObject("SELECT COUNT(*) FROM foods WHERE id = ?", Integer.class, foodId));
+
+        mockMvc.perform(get("/api/users/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+
+        // The email and display name are available again after account deletion.
+        String recreateRequest = """
+                {"email":"%s","password":"Test12345!","displayName":"%s"}
+                """.formatted(email, displayName);
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(recreateRequest))
+                .andExpect(status().isCreated());
+    }
+
+    private void assertNoRows(String table, String column, Long id) {
+        org.junit.jupiter.api.Assertions.assertEquals(0,
+                jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM " + table + " WHERE " + column + " = ?",
+                        Integer.class,
+                        id
+                ), table + " should be deleted with the account");
     }
 
     @Test

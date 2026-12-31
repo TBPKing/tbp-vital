@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { Link } from 'expo-router';
+import { apiRequest } from '@/api/client';
 
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -24,9 +25,14 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showResend, setShowResend] = useState(false);
+  const [resendMessage, setResendMessage] = useState('');
+  const [isResending, setIsResending] = useState(false);
 
   async function handleLogin() {
     setError('');
+    setShowResend(false);
+    setResendMessage('');
 
     const normalizedEmail = email.trim().toLowerCase();
 
@@ -39,11 +45,11 @@ export default function LoginScreen() {
       setIsSubmitting(true);
       await signIn(normalizedEmail, password);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Autentificarea nu a reușit. Încearcă din nou.'
-      );
+      const message = err instanceof Error
+        ? err.message
+        : 'Autentificarea nu a reușit. Încearcă din nou.';
+      setError(message);
+      setShowResend(message.toLowerCase().includes('confirmată'));
     } finally {
       setIsSubmitting(false);
     }
@@ -121,6 +127,31 @@ export default function LoginScreen() {
                 <Text style={styles.errorText}>{error}</Text>
               </View>
             ) : null}
+
+            {showResend ? (
+              <Pressable
+                style={[styles.resendButton, isResending && styles.disabledButton]}
+                disabled={isResending || !email.trim()}
+                onPress={async () => {
+                  setIsResending(true);
+                  setResendMessage('');
+                  try {
+                    const result = await apiRequest<{ message: string }>('/api/auth/resend-verification', {
+                      method: 'POST',
+                      body: JSON.stringify({ email: email.trim().toLowerCase() }),
+                    });
+                    setResendMessage(result.message);
+                  } catch (err) {
+                    setResendMessage(err instanceof Error ? err.message : 'Nu am putut retrimite emailul.');
+                  } finally {
+                    setIsResending(false);
+                  }
+                }}
+              >
+                {isResending ? <ActivityIndicator color="#16A34A" /> : <Text style={styles.resendButtonText}>Retrimite emailul de confirmare</Text>}
+              </Pressable>
+            ) : null}
+            {resendMessage ? <Text style={styles.resendMessage}>{resendMessage}</Text> : null}
 
             <Pressable
               style={[
@@ -241,6 +272,21 @@ const styles = StyleSheet.create({
   errorText: {
     color: '#DC2626',
     fontSize: 13,
+  },
+  resendButton: {
+    alignItems: 'center',
+    paddingVertical: 12,
+  },
+  resendButtonText: {
+    color: '#16A34A',
+    fontSize: 14,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  resendMessage: {
+    color: '#374151',
+    fontSize: 13,
+    textAlign: 'center',
   },
   loginButton: {
     height: 54,

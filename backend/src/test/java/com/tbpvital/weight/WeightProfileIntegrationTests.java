@@ -23,6 +23,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class WeightProfileIntegrationTests {
 
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.tbpvital.user.VerificationEmailSender verificationEmailSender;
+
+
     @Autowired
     private MockMvc mockMvc;
 
